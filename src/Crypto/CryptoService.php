@@ -2,9 +2,12 @@
 
 namespace SlevomatCsobGateway\Crypto;
 
+use OpenSSLAsymmetricKey;
+use SensitiveParameter;
 use function base64_decode;
 use function base64_encode;
 use function file_get_contents;
+use function stripos;
 use const OPENSSL_ALGO_SHA256;
 
 class CryptoService
@@ -14,6 +17,8 @@ class CryptoService
 
 	private ?string $privateKeyPassword = null;
 
+	private ?OpenSSLAsymmetricKey $privateKey = null;
+
 	public function __construct(
 		private string $privateKeyFile,
 		private string $bankPublicKeyFile,
@@ -21,6 +26,35 @@ class CryptoService
 	)
 	{
 		$this->privateKeyPassword = $privateKeyPassword;
+	}
+
+	/**
+	 * The key is parsed immediately so that neither the PEM content nor the password is retained on the instance.
+	 *
+	 * @throws InvalidPrivateKeyException
+	 */
+	public static function createFromPrivateKey(
+		#[SensitiveParameter]
+		string $privateKey,
+		string $bankPublicKeyFile,
+		#[SensitiveParameter]
+		string $privateKeyPassword = '',
+	): self
+	{
+		// openssl_pkey_get_private() would otherwise read the key from a file referenced as file://path
+		if (stripos($privateKey, 'file://') === 0) {
+			throw new InvalidPrivateKeyException();
+		}
+
+		$privateKeyId = openssl_pkey_get_private($privateKey, $privateKeyPassword);
+		if ($privateKeyId === false) {
+			throw new InvalidPrivateKeyException();
+		}
+
+		$cryptoService = new self('', $bankPublicKeyFile);
+		$cryptoService->privateKey = $privateKeyId;
+
+		return $cryptoService;
 	}
 
 	/**
@@ -33,12 +67,7 @@ class CryptoService
 	{
 		$message = $signatureDataFormatter->formatDataForSignature($data);
 
-		/** @var string $privateKey */
-		$privateKey = file_get_contents($this->privateKeyFile);
-		$privateKeyId = openssl_pkey_get_private($privateKey, (string) $this->privateKeyPassword);
-		if ($privateKeyId === false) {
-			throw new PrivateKeyFileException($this->privateKeyFile);
-		}
+		$privateKeyId = $this->getPrivateKey();
 
 		$ok = openssl_sign($message, $signature, $privateKeyId, self::HASH_METHOD);
 		if (!$ok) {
@@ -46,6 +75,25 @@ class CryptoService
 		}
 
 		return base64_encode($signature);
+	}
+
+	/**
+	 * @throws PrivateKeyFileException
+	 */
+	private function getPrivateKey(): OpenSSLAsymmetricKey
+	{
+		if ($this->privateKey !== null) {
+			return $this->privateKey;
+		}
+
+		/** @var string $privateKey */
+		$privateKey = file_get_contents($this->privateKeyFile);
+		$privateKeyId = openssl_pkey_get_private($privateKey, (string) $this->privateKeyPassword);
+		if ($privateKeyId === false) {
+			throw new PrivateKeyFileException($this->privateKeyFile);
+		}
+
+		return $privateKeyId;
 	}
 
 	/**
