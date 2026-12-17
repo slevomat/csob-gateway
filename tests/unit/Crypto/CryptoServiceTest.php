@@ -3,6 +3,10 @@
 namespace SlevomatCsobGateway\Crypto;
 
 use PHPUnit\Framework\TestCase;
+use function file_get_contents;
+use function openssl_pkey_export;
+use function openssl_pkey_get_private;
+use function print_r;
 
 class CryptoServiceTest extends TestCase
 {
@@ -79,6 +83,72 @@ class CryptoServiceTest extends TestCase
 		} else {
 			self::assertNotSame($expectedSignature, $signature);
 		}
+	}
+
+	/**
+	 * @dataProvider getSignDataData
+	 *
+	 * @param mixed[] $data
+	 */
+	public function testSignDataWithPrivateKeyFromString(array $data, string $expectedSignature, bool $valid, SignatureDataFormatter $signatureDataFormatter): void
+	{
+		$cryptoService = CryptoService::createFromPrivateKey(
+			(string) file_get_contents(__DIR__ . '/../../keys/client.key'),
+			__DIR__ . '/../../keys/client.pub',
+		);
+
+		$signature = $cryptoService->signData($data, $signatureDataFormatter);
+
+		if ($valid) {
+			self::assertSame($expectedSignature, $signature);
+		} else {
+			self::assertNotSame($expectedSignature, $signature);
+		}
+
+		self::assertTrue($cryptoService->verifyData($data, $signature, $signatureDataFormatter));
+	}
+
+	public function testSignDataWithEncryptedPrivateKeyFromString(): void
+	{
+		$privateKey = openssl_pkey_get_private((string) file_get_contents(__DIR__ . '/../../keys/client.key'));
+		self::assertNotFalse($privateKey);
+		self::assertTrue(openssl_pkey_export($privateKey, $encryptedPrivateKey, 'secret'));
+
+		$data = ['merchantId' => '012345'];
+		$signatureDataFormatter = new SignatureDataFormatter(['merchantId' => null]);
+
+		$cryptoService = CryptoService::createFromPrivateKey($encryptedPrivateKey, __DIR__ . '/../../keys/client.pub', 'secret');
+		$signature = $cryptoService->signData($data, $signatureDataFormatter);
+
+		self::assertSame($this->cryptoService->signData($data, $signatureDataFormatter), $signature);
+
+		$this->expectException(InvalidPrivateKeyException::class);
+		CryptoService::createFromPrivateKey($encryptedPrivateKey, __DIR__ . '/../../keys/client.pub', 'wrong');
+	}
+
+	public function testInvalidPrivateKeyFromString(): void
+	{
+		$privateKey = 'invalid private key content';
+
+		try {
+			CryptoService::createFromPrivateKey($privateKey, __DIR__ . '/../../keys/client.pub');
+			self::fail();
+
+		} catch (InvalidPrivateKeyException $e) {
+			self::assertStringNotContainsString($privateKey, $e->getMessage());
+		}
+	}
+
+	public function testPrivateKeyFromStringIsNotRetained(): void
+	{
+		$privateKey = (string) file_get_contents(__DIR__ . '/../../keys/client.key');
+		$privateKeyPassword = 'notRetainedPassword';
+
+		$cryptoService = CryptoService::createFromPrivateKey($privateKey, __DIR__ . '/../../keys/client.pub', $privateKeyPassword);
+
+		$dump = print_r($cryptoService, true);
+		self::assertStringNotContainsString('PRIVATE KEY', $dump);
+		self::assertStringNotContainsString($privateKeyPassword, $dump);
 	}
 
 	public function testExceptions(): void
