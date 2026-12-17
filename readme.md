@@ -41,7 +41,22 @@ $apiClient = new ApiClient(
 	),
 	'https://api.platebnibrana.csob.cz/api/v1.8'
 );
+```
 
+If you don't want to store the private key in a file (e.g. it is passed in an environment variable or loaded from a secrets manager), create the `CryptoService` from the PEM content instead:
+
+```php
+$apiClient = new ApiClient(
+	new CurlDriver(),
+	CryptoService::createFromPrivateKey(
+		$privateKey, // PEM content of the private key
+		$bankPublicKeyFile
+	),
+	'https://api.platebnibrana.csob.cz/api/v1.8'
+);
+```
+
+```php
 $requestFactory = new RequestFactory('012345');
 
 // cart has to have at least 1 but most of 2 items
